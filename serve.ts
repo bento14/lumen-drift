@@ -1,36 +1,51 @@
-// Serve game/ locally for playtesting: `node serve.ts`, then open http://localhost:8080.
-import { createServer } from 'node:http';
-import { readFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+// Lumen Drift — tiny local playtest server.
+// Serves the game/ directory beside this file over plain HTTP. No
+// dependencies beyond the Node standard library.
+
+import http from 'node:http';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const root = resolve(fileURLToPath(new URL('./game', import.meta.url)));
-const types: Record<string, string> = {
+const PORT = 8080;
+const GAME_DIR = resolve(join(fileURLToPath(new URL('.', import.meta.url)), 'game'));
+
+const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
 };
 
-const server = createServer(async (req, res) => {
-  try {
-    const path = decodeURIComponent(new URL(req.url ?? '/', 'http://localhost').pathname);
-    const clean = path === '/' ? '/index.html' : path;
-    const file = resolve(join(root, clean));
-    if (!file.startsWith(root)) {
-      res.writeHead(403);
-      res.end('forbidden');
-      return;
-    }
-    const body = await readFile(file);
-    res.writeHead(200, { 'content-type': types[extname(file)] ?? 'application/octet-stream' });
-    res.end(body);
-  } catch {
-    res.writeHead(404);
-    res.end('not found');
+function contentType(path: string): string {
+  return TYPES[extname(path).toLowerCase()] ?? 'application/octet-stream';
+}
+
+const server = http.createServer((req, res) => {
+  const rawPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+  const wanted = rawPath === '/' ? 'index.html' : rawPath.replace(/^\/+/, '');
+  const resolved = resolve(join(GAME_DIR, normalize(wanted)));
+
+  // Refuse anything that climbs out of the game directory.
+  if (resolved !== GAME_DIR && !resolved.startsWith(GAME_DIR + sep)) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('403 Forbidden\n');
+    return;
   }
+
+  if (!existsSync(resolved) || !statSync(resolved).isFile()) {
+    res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('404 Not Found\n');
+    return;
+  }
+
+  res.writeHead(200, { 'content-type': contentType(resolved) });
+  createReadStream(resolved).pipe(res);
 });
 
-server.listen(8080, () => console.log('Lumen Drift at http://localhost:8080'));
+server.listen(PORT, () => {
+  console.log(`Lumen Drift is live at http://localhost:${PORT}/`);
+});
