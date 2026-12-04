@@ -1,176 +1,179 @@
+// Lumen Drift — building the star system for a run.
+// Given one seeded random source, this lays out every world, rock, crystal,
+// wreck, station, background star, and nebula exactly once. The layout is
+// deterministic for a seed, so a screenshot can be reproduced.
+
 import { PLANETS, STAR, STATIONS, WORLD, WRECK_SPOTS } from './config.js';
 import { range } from './random.js';
 
-// Builds the whole star system for one run. Every placement comes from the
-// seeded random function handed in, so the same seed always grows the same
-// Verge: same worlds, same belts, same crystals in the same places.
-
-const TAU = Math.PI * 2;
-
-// The two rock belts, as orbit distance plus belt width.
+// The two asteroid belts, as orbit distance plus belt width.
 const BELTS = [
   { orbit: 1250, width: 250 },
   { orbit: 1940, width: 270 },
 ];
 
-const ROCK_COUNT_PER_BELT = 36;
-const SCATTERED_ROCKS = 12;
-const ORE_COUNT = 46;
-const CLEAR_FROM_STATION = 380;
+const TAU = Math.PI * 2;
 
-// The five soft clouds hanging behind everything.
-const CLOUDS = [
-  { x: 950, y: 750, r: 720, color: 'rgba(80, 60, 160, 0.20)' },
-  { x: 4400, y: 850, r: 820, color: 'rgba(30, 110, 140, 0.18)' },
-  { x: 4700, y: 3300, r: 660, color: 'rgba(160, 70, 110, 0.16)' },
-  { x: 750, y: 3200, r: 760, color: 'rgba(40, 90, 120, 0.18)' },
-  { x: 2700, y: 2000, r: 920, color: 'rgba(200, 120, 40, 0.10)' },
-];
-
-function pointOnOrbit(rng, orbit, width) {
-  const heading = range(rng, 0, TAU);
-  const distance = orbit + range(rng, -width / 2, width / 2);
-  return { x: STAR.x + Math.cos(heading) * distance, y: STAR.y + Math.sin(heading) * distance };
-}
-
-function makeRock(rng, spot) {
-  const corners = Math.floor(range(rng, 7, 11));
-  const shape = [];
-  for (let i = 0; i < corners; i++) shape.push(range(rng, 0.7, 1.25));
+// A point on a circular orbit around the sun, with a little radial slack.
+function onOrbit(random, orbit, slack) {
+  const heading = range(random, 0, TAU);
+  const distance = orbit + range(random, -slack, slack);
   return {
-    x: spot.x,
-    y: spot.y,
-    radius: range(rng, 11, 26),
-    corners: shape,
-    spin: range(rng, -0.5, 0.5),
-    heading: range(rng, 0, TAU),
-    drift: range(rng, 4, 14),
-    driftAngle: range(rng, 0, TAU),
+    x: STAR.x + Math.cos(heading) * distance,
+    y: STAR.y + Math.sin(heading) * distance,
   };
 }
 
-// Shove a rock radially away from a station until it sits clear of the dock.
-function clearOfStations(rng, rock) {
-  for (const station of STATIONS) {
-    const dx = rock.x - station.x;
-    const dy = rock.y - station.y;
+// Keep a point out of the clear bubble around every station, so a launch
+// is never greeted by a rock sitting on the dock.
+function pushClearOfStations(point, stations) {
+  for (const station of stations) {
+    const dx = point.x - station.x;
+    const dy = point.y - station.y;
     const gap = Math.hypot(dx, dy);
-    if (gap >= CLEAR_FROM_STATION) continue;
-    if (gap < 0.001) {
-      const push = range(rng, 0, TAU);
-      rock.x = station.x + Math.cos(push) * CLEAR_FROM_STATION;
-      rock.y = station.y + Math.sin(push) * CLEAR_FROM_STATION;
-      continue;
+    if (gap < 380 && gap > 0.001) {
+      point.x = station.x + (dx / gap) * 380;
+      point.y = station.y + (dy / gap) * 380;
+    } else if (gap <= 0.001) {
+      point.x = station.x + 380;
     }
-    rock.x = station.x + (dx / gap) * CLEAR_FROM_STATION;
-    rock.y = station.y + (dy / gap) * CLEAR_FROM_STATION;
   }
-  return rock;
+  return point;
 }
 
-function buildWorlds(rng) {
-  return PLANETS.map((world) => {
+function buildPlanets(random) {
+  return PLANETS.map((entry) => {
     const blotches = [];
     for (let i = 0; i < 9; i++) {
-      const heading = range(rng, 0, TAU);
-      const reach = range(rng, 0, world.radius * 0.62);
+      const reach = range(random, 0, entry.radius * 0.62);
+      const bearing = range(random, 0, TAU);
       blotches.push({
-        x: Math.cos(heading) * reach,
-        y: Math.sin(heading) * reach,
-        r: range(rng, world.radius * 0.1, world.radius * 0.3),
+        dx: Math.cos(bearing) * reach,
+        dy: Math.sin(bearing) * reach,
+        r: range(random, entry.radius * 0.1, entry.radius * 0.3),
       });
     }
     return {
-      ...world,
-      x: STAR.x + Math.cos(world.angle) * world.orbit,
-      y: STAR.y + Math.sin(world.angle) * world.orbit,
+      ...entry,
+      x: STAR.x + Math.cos(entry.angle) * entry.orbit,
+      y: STAR.y + Math.sin(entry.angle) * entry.orbit,
       surveyed: false,
       blotches,
     };
   });
 }
 
-function buildRocks(rng) {
+function buildAsteroids(random, stations) {
   const rocks = [];
-  for (const belt of BELTS) {
-    for (let i = 0; i < ROCK_COUNT_PER_BELT; i++) {
-      rocks.push(clearOfStations(rng, makeRock(rng, pointOnOrbit(rng, belt.orbit, belt.width))));
+  const makeRock = (orbit, width) => {
+    const spot = onOrbit(random, orbit, width / 2);
+    const corners = [];
+    const cornerCount = 7 + Math.floor(range(random, 0, 4));
+    for (let i = 0; i < cornerCount; i++) {
+      corners.push(range(random, 0.7, 1.25));
     }
+    const rock = {
+      x: spot.x,
+      y: spot.y,
+      radius: range(random, 11, 26),
+      corners,
+      spin: range(random, -0.5, 0.5),
+      heading: range(random, 0, TAU),
+      drift: range(random, 4, 14),
+      driftAngle: range(random, 0, TAU),
+    };
+    return pushClearOfStations(rock, stations);
+  };
+  for (const belt of BELTS) {
+    for (let i = 0; i < 36; i++) rocks.push(makeRock(belt.orbit, belt.width));
   }
-  for (let i = 0; i < SCATTERED_ROCKS; i++) {
-    const orbit = range(rng, 500, 2400);
-    const width = range(rng, 200, 900);
-    rocks.push(clearOfStations(rng, makeRock(rng, pointOnOrbit(rng, orbit, width))));
+  for (let i = 0; i < 12; i++) {
+    rocks.push(makeRock(range(random, 500, 2400), range(random, 200, 900)));
   }
   return rocks;
 }
 
-// Is this spot far enough from everything a crystal must keep clear of?
-function spotIsClear(x, y, worlds) {
-  for (const world of worlds) {
-    if (Math.hypot(x - world.x, y - world.y) < world.radius + 60) return false;
-  }
-  if (Math.hypot(x - STAR.x, y - STAR.y) < STAR.radius + 120) return false;
-  for (const station of STATIONS) {
-    if (Math.hypot(x - station.x, y - station.y) < CLEAR_FROM_STATION) return false;
-  }
-  return true;
-}
-
-function buildCrystals(rng, worlds) {
-  const crystals = [];
-  for (let i = 0; i < ORE_COUNT; i++) {
-    let x = 0;
-    let y = 0;
-    for (let attempt = 0; attempt < 200; attempt++) {
-      if (i % 5 === 4) {
-        // Every fifth crystal hides near a world, cycling through them.
-        const world = worlds[Math.floor(i / 5) % worlds.length];
-        const heading = range(rng, 0, TAU);
-        const reach = range(rng, world.radius + 60, 220);
-        x = world.x + Math.cos(heading) * reach;
-        y = world.y + Math.sin(heading) * reach;
-      } else {
-        // Otherwise crystals ride the belts, alternating between them.
-        const belt = BELTS[i % 2];
-        const spot = pointOnOrbit(rng, belt.orbit, belt.width);
-        x = spot.x;
-        y = spot.y;
-      }
-      if (spotIsClear(x, y, worlds)) break;
+function buildOres(random, planets, stations) {
+  const ores = [];
+  const clearOfEverything = (x, y) => {
+    for (const planet of planets) {
+      if (Math.hypot(x - planet.x, y - planet.y) < planet.radius + 60) return false;
     }
-    crystals.push({
-      x,
-      y,
+    if (Math.hypot(x - STAR.x, y - STAR.y) < STAR.radius + 120) return false;
+    for (const station of stations) {
+      if (Math.hypot(x - station.x, y - station.y) < 380) return false;
+    }
+    return true;
+  };
+  for (let i = 0; i < 46; i++) {
+    let spot = null;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      let candidate;
+      if (i % 5 === 4) {
+        // Every fifth crystal hides near a world, within 220 of it.
+        const planet = planets[i % planets.length];
+        const bearing = range(random, 0, TAU);
+        const distance = range(random, planet.radius + 30, 220);
+        candidate = {
+          x: planet.x + Math.cos(bearing) * distance,
+          y: planet.y + Math.sin(bearing) * distance,
+        };
+      } else {
+        // Otherwise the crystal sits in one of the belts, cycling between them.
+        const belt = BELTS[i % BELTS.length];
+        candidate = onOrbit(random, belt.orbit, belt.width / 2);
+      }
+      if (clearOfEverything(candidate.x, candidate.y)) {
+        spot = candidate;
+        break;
+      }
+      spot = candidate;
+    }
+    ores.push({
+      // Keep every crystal inside the charted system, whatever the dice say.
+      x: Math.min(Math.max(spot.x, 40), WORLD.width - 40),
+      y: Math.min(Math.max(spot.y, 40), WORLD.height - 40),
       taken: false,
-      phase: range(rng, 0, TAU),
+      phase: range(random, 0, TAU),
       kind: i % 3 === 0 ? 'gold' : 'crystal',
     });
   }
-  return crystals;
+  return ores;
 }
 
-function buildStars(rng) {
+function buildStarLayers(random) {
   const counts = [170, 110, 60];
   return counts.map((count, layer) =>
     Array.from({ length: count }, () => ({
-      x: range(rng, 0, WORLD.width),
-      y: range(rng, 0, WORLD.height),
-      r: range(rng, 0.6, 1.4) + layer * 0.5,
-      twinkle: range(rng, 0, TAU),
-    })),
+      x: range(random, 0, WORLD.width),
+      y: range(random, 0, WORLD.height),
+      r: range(random, 0.6, 1.4) + layer / 2,
+      phase: range(random, 0, TAU),
+    }))
   );
 }
 
-export function createUniverse(rng) {
-  const planets = buildWorlds(rng);
-  return {
-    planets,
-    asteroids: buildRocks(rng),
-    ores: buildCrystals(rng, planets),
-    wrecks: WRECK_SPOTS.map((spot) => ({ ...spot, salvaged: false })),
-    stations: STATIONS.map((station) => ({ ...station, blink: range(rng, 0, TAU) })),
-    starLayers: buildStars(rng),
-    nebulae: CLOUDS.map((cloud) => ({ ...cloud })),
-  };
+// Five fixed, soft clouds of colour that never move.
+function buildNebulae() {
+  return [
+    { x: 950, y: 750, radius: 720, color: 'rgba(80,60,160,0.20)' },
+    { x: 4400, y: 850, radius: 820, color: 'rgba(30,110,140,0.18)' },
+    { x: 4700, y: 3300, radius: 660, color: 'rgba(160,70,110,0.16)' },
+    { x: 750, y: 3200, radius: 760, color: 'rgba(40,90,120,0.18)' },
+    { x: 2700, y: 2000, radius: 920, color: 'rgba(200,120,40,0.10)' },
+  ];
+}
+
+export function createUniverse(random) {
+  const stations = STATIONS.map((entry) => ({
+    ...entry,
+    phase: range(random, 0, TAU),
+  }));
+  const planets = buildPlanets(random);
+  const asteroids = buildAsteroids(random, stations);
+  const ores = buildOres(random, planets, stations);
+  const wrecks = WRECK_SPOTS.map((entry) => ({ ...entry, salvaged: false }));
+  const starLayers = buildStarLayers(random);
+  const nebulae = buildNebulae();
+  return { planets, asteroids, ores, wrecks, stations, starLayers, nebulae };
 }
