@@ -1,31 +1,29 @@
-import { MISSION_SECONDS, PALETTE, SHIP, STATIONS } from './config.js';
+// Lumen Drift — one run of the mission: setup, reset, and the fixed step.
+// This module owns the mission object and the order of operations inside a
+// tick. The pieces it calls — ship, survey, encounters — own their details.
+
+import { MISSION_SECONDS, SHIP, STATIONS, WORLD } from './config.js';
 import { createRandom } from './random.js';
 import { createUniverse } from './universe.js';
 import { createShip, stepShip } from './ship.js';
 import { addLog, updateScan } from './survey.js';
-import { EVENT_OVER, updateEncounters } from './encounters.js';
+import { EVENT_HIT, EVENT_ORE, EVENT_OVER, EVENT_SALVAGE, updateEncounters } from './encounters.js';
 
-// One run of the game: a fresh system, a fresh ship, a full tank and six
-// minutes. Everything about the run lives on this one object so the
-// renderer, the input and the screenshots all look at the same state.
-
-// How long the Lumen can drift on empty tanks before the run is over.
-const OUT_OF_FUEL_LIMIT = 12;
-
-// Where a run starts: just off Wayfarer Station's dock.
-function launchSpot() {
-  return { x: STATIONS[0].x + 110, y: STATIONS[0].y + 40 };
+// Where a fresh run puts the Lumen: just off Wayfarer Station's dock.
+function spawnPoint() {
+  const home = STATIONS[0];
+  return { x: home.x + 110, y: home.y + 40 };
 }
 
-function logLaunch(mission) {
-  addLog(mission, 'Launched from Wayfarer Station. Survey the seven worlds.');
-  addLog(mission, 'Hold E near a world to scan it. Ore glints in the belts.');
+function launchLines(mission) {
+  addLog(mission, 'Launched from Wayfarer Station — survey all seven worlds before the window closes.');
+  addLog(mission, 'Hold E near a world to scan it; ore glints in the asteroid belts.');
 }
 
 export function createMission(seed) {
-  const rng = createRandom(seed);
-  const universe = createUniverse(rng);
-  const spot = launchSpot();
+  const random = createRandom(seed);
+  const universe = createUniverse(random);
+  const spot = spawnPoint();
   const mission = {
     universe,
     seed,
@@ -50,12 +48,12 @@ export function createMission(seed) {
     endReason: '',
     outOfFuel: 0,
   };
-  logLaunch(mission);
+  launchLines(mission);
   return mission;
 }
 
 export function resetMission(mission) {
-  const spot = launchSpot();
+  const spot = spawnPoint();
   mission.ship = createShip(spot.x, spot.y);
   mission.fuel = SHIP.fuelMax;
   mission.hull = SHIP.hullMax;
@@ -76,50 +74,35 @@ export function resetMission(mission) {
   mission.over = false;
   mission.endReason = '';
   mission.outOfFuel = 0;
-  for (const world of mission.universe.planets) world.surveyed = false;
-  for (const crystal of mission.universe.ores) crystal.taken = false;
+  for (const planet of mission.universe.planets) planet.surveyed = false;
+  for (const ore of mission.universe.ores) ore.taken = false;
   for (const wreck of mission.universe.wrecks) wreck.salvaged = false;
-  logLaunch(mission);
+  launchLines(mission);
 }
 
 export function finalScore(mission) {
   return mission.score + Math.round(mission.fuel);
 }
 
-// One exhaust puff behind the ship. The flame points backwards, the puff
-// drifts backwards, and it lives just long enough to read as motion.
-function puffExhaust(mission) {
-  const ship = mission.ship;
-  const back = ship.angle + Math.PI;
-  const jitter = () => (Math.random() - 0.5) * 4;
-  const spread = () => (Math.random() - 0.5) * 24;
-  mission.particles.push({
-    x: ship.x + Math.cos(back) * 20 + jitter(),
-    y: ship.y + Math.sin(back) * 20 + jitter(),
-    vx: Math.cos(back) * 115 + spread(),
-    vy: Math.sin(back) * 115 + spread(),
-    life: 0.35,
-    maxLife: 0.35,
-    color: ship.boosting ? PALETTE.orange : PALETTE.cyan,
-    size: 2.5,
-  });
-}
-
+// One fixed step. Control is { turn: -1 | 0 | 1, thrust, boost, scan }.
+// Audio may be null — screenshots run silent. Returns encounter events.
 export function stepMission(mission, control, dt, audio) {
   if (mission.over) return 0;
 
   mission.elapsed += dt;
   mission.clock = Math.max(0, mission.clock - dt);
 
-  const burned = stepShip(mission.ship, control, dt, mission.fuel);
+  // stepShip only burns the engines when its fourth argument carries the
+  // thrust flag: a dry tank means no thrust, so the Lumen truly drifts.
+  const burned = stepShip(mission.ship, control, dt, mission.fuel > 0 ? 1 : 0);
   mission.fuel = Math.max(0, mission.fuel - burned);
 
   if (mission.fuel <= 0) {
     mission.outOfFuel += dt;
-    if (mission.outOfFuel >= OUT_OF_FUEL_LIMIT) {
+    if (mission.outOfFuel > 12) {
       mission.over = true;
       mission.endReason = 'Out of fuel — drifting, waiting for a tug.';
-      addLog(mission, 'Fuel exhausted. The Lumen drifts.');
+      addLog(mission, 'Fuel exhausted — the Lumen drifts, waiting for a tug.');
       return EVENT_OVER;
     }
   } else {
@@ -131,32 +114,50 @@ export function stepMission(mission, control, dt, audio) {
 
   const events = updateEncounters(mission, dt);
   if (audio) {
-    if (events & 1) audio.blip();
-    if (events & 2) audio.salvage();
-    if (events & 4) audio.thud();
+    if (events & EVENT_ORE) audio.blip();
+    if (events & EVENT_SALVAGE) audio.salvage();
+    if (events & EVENT_HIT) audio.thud();
   }
 
-  if (mission.ship.thrusting) puffExhaust(mission);
-
-  for (const mote of mission.particles) {
-    mote.x += mote.vx * dt;
-    mote.y += mote.vy * dt;
-    mote.life -= dt;
+  if (mission.ship.thrusting) {
+    const ship = mission.ship;
+    const backX = ship.x - Math.cos(ship.angle) * (SHIP.radius + 8);
+    const backY = ship.y - Math.sin(ship.angle) * (SHIP.radius + 8);
+    mission.particles.push({
+      x: backX,
+      y: backY,
+      vx: -Math.cos(ship.angle) * 70 + (Math.random() - 0.5) * 30,
+      vy: -Math.sin(ship.angle) * 70 + (Math.random() - 0.5) * 30,
+      life: 0.35,
+      maxLife: 0.35,
+      size: 2.5,
+      color: ship.boosting ? '#ff9a4d' : '#5fd4e8',
+    });
   }
-  mission.particles = mission.particles.filter((mote) => mote.life > 0);
+
+  for (const particle of mission.particles) {
+    particle.life -= dt;
+    particle.x += particle.vx * dt;
+    particle.y += particle.vy * dt;
+  }
+  mission.particles = mission.particles.filter((p) => p.life > 0);
 
   if (mission.banner) {
     mission.banner.timer -= dt;
     if (mission.banner.timer <= 0) mission.banner = null;
   }
 
-  mission.flash = Math.max(0, mission.flash - dt);
-  mission.shake = Math.max(0, mission.shake - dt);
+  mission.flash = Math.max(0, mission.flash - dt * 2);
+  mission.shake = Math.max(0, mission.shake - dt * 40);
 
   for (const rock of mission.universe.asteroids) {
     rock.heading += rock.spin * dt;
     rock.x += Math.cos(rock.driftAngle) * rock.drift * dt;
     rock.y += Math.sin(rock.driftAngle) * rock.drift * dt;
+    if (rock.x < 0) rock.x += WORLD.width;
+    if (rock.x > WORLD.width) rock.x -= WORLD.width;
+    if (rock.y < 0) rock.y += WORLD.height;
+    if (rock.y > WORLD.height) rock.y -= WORLD.height;
   }
 
   return events;
