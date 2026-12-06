@@ -1,131 +1,103 @@
-// Lumen Drift — tuning and world data.
-// Every number the game runs on lives here, so balancing is a one-file job.
-// Nothing in this module imports anything else.
+// Lumen Drift v4 — tuning, world facts and palette.
+// One job: every number and name the rest of the game reads, in one place.
 
-export const VIEW = { width: 1280, height: 720 };
-export const WORLD = { width: 5400, height: 4000 };
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
 
-// One fixed simulation tick: sixty updates per second.
-export const STEP = 1 / 60;
+export const WORLD_W = 5400;
+export const WORLD_H = 3800;
 
-// A run lasts six minutes on the clock.
-export const MISSION_SECONDS = 360;
+export const MISSION_SECONDS = 360; // six-minute survey window
+export const SCAN_SECONDS = 2.6; // hold E this long beside a world to survey it
+export const SCAN_RANGE = 260; // scan works this far past a world's edge
+export const PICKUP_RANGE = 34; // ore and salvage pickup radius
+export const DOCK_RANGE = 150; // station dock radius
+export const FLARE_PERIOD = 75; // seconds between solar flares
+export const FLARE_WARN = 6; // warning seconds before a flare lands
 
-// The sun at the heart of the Halcyon Verge.
-export const STAR = { x: 2700, y: 2000, radius: 160, name: 'Solmar' };
-
-// How the Lumen handles: turn, thrust, fuel burn, and hull.
-export const SHIP = {
-  radius: 14,
-  turn: 3.8,
-  thrust: 310,
-  boost: 1.9,
-  drag: 0.15,
-  maxSpeed: 440,
-  fuelMax: 100,
-  thrustDrain: 0.8,
-  boostDrain: 2.1,
-  hullMax: 100,
-  invulnerable: 2.0,
-};
-
-// How scanning a world works.
-export const SCAN = {
-  range: 340,
-  seconds: 2.4,
-  decay: 1.6,
-};
-
-// Scoring and docking.
-export const ORE_VALUE = 10;
-export const SALVAGE_VALUE = 40;
-export const REFUEL_RATE = 26;
-export const DOCK_RANGE = 150;
-export const DOCK_SPEED = 90;
-
-// The seven survey worlds, in order out from the sun. Each entry carries
-// its orbit, look, survey value, resource, and a one-line field note.
-// Angles are in radians, measured from the sun, and never change mid-run.
-export const PLANETS = [
-  {
-    name: 'Ferren', orbit: 520, angle: 1.1, radius: 46,
-    color: '#d97b4f', dark: '#7e4526', atmo: '#eda06e',
-    ring: false, value: 130, resource: 'Ferric dunes',
-    blurb: 'rust-red dunes, old riverbeds, no water left',
-  },
-  {
-    name: 'Tide', orbit: 800, angle: 2.9, radius: 60,
-    color: '#3fae9e', dark: '#1d6a60', atmo: '#7fd8c8',
-    ring: false, value: 190, resource: 'Shallow seas',
-    blurb: 'algae seas under thin cloud, kelp forests below',
-  },
-  {
-    name: 'Glast', orbit: 1080, angle: 4.8, radius: 52,
-    color: '#d9b36a', dark: '#8a6a30', atmo: '#ecd096',
-    ring: false, value: 160, resource: 'Glass plains',
-    blurb: 'a plain fused to glass by an old impact',
-  },
-  {
-    name: 'Iolar', orbit: 1420, angle: 1.9, radius: 94,
-    color: '#9a7fd0', dark: '#5a4485', atmo: '#c3aef0',
-    ring: true, value: 270, resource: 'Ring ice',
-    blurb: 'a banded giant, its rings bright with water ice',
-  },
-  {
-    name: 'Boreal', orbit: 1780, angle: 3.7, radius: 64,
-    color: '#a8c8e8', dark: '#5d7fa8', atmo: '#d4e6f8',
-    ring: false, value: 210, resource: 'Glacier fields',
-    blurb: 'ice plains cracked into blue canyons',
-  },
-  {
-    name: 'Pyrrhos', orbit: 2100, angle: 5.9, radius: 56,
-    color: '#e05a4a', dark: '#8a2a1e', atmo: '#f08a6a',
-    ring: false, value: 230, resource: 'Lava vents',
-    blurb: 'a young world, still cooling, vents glowing',
-  },
-  {
-    name: 'Sylva', orbit: 2400, angle: 0.5, radius: 40,
-    color: '#8ac07a', dark: '#4a7038', atmo: '#b5dd9a',
-    ring: false, value: 320, resource: 'Spore meadows',
-    blurb: 'the far green dwarf, meadows that glow at dusk',
-  },
-];
-
-// The two places a pilot can refuel.
-export const STATIONS = [
-  { name: 'Wayfarer Station', x: 2150, y: 1520 },
-  { name: 'Duskmere Depot', x: 4500, y: 3150 },
-];
-
-// The three derelicts worth a salvage run.
-export const WRECK_SPOTS = [
-  { name: 'Wreck of the Candle', x: 3250, y: 1000 },
-  { name: 'Wreck of the Kite', x: 1600, y: 3000 },
-  { name: 'Wreck of the Northwind', x: 4400, y: 1600 },
-];
-
-// Interface colours.
 export const PALETTE = {
-  backdrop: '#05070f',
-  deep: '#0a0e22',
-  panel: 'rgba(10, 16, 34, 0.82)',
-  panelEdge: '#2a3a5e',
-  text: '#e8eefc',
-  muted: '#93a3c4',
-  dim: '#5d6c8c',
-  gold: '#f2c94c',
-  cyan: '#5fd4e8',
-  green: '#7ddc8a',
-  red: '#ff6a5a',
-  orange: '#ff9a4d',
-  ship: '#dfe9f5',
-  shipAccent: '#5fd4e8',
-  fuel: '#5fd4e8',
-  hull: '#7ddc8a',
+  ink: '#e8f1ff',
+  dim: '#9db4d4',
+  faint: '#6d84a8',
+  gold: '#ffc857',
+  cyan: '#5fe3e0',
+  green: '#7ee2a0',
+  red: '#ff7a6e',
+  amber: '#ffb347',
+  panel: 'rgba(8, 14, 30, 0.78)',
+  panelEdge: 'rgba(255, 200, 87, 0.45)',
+  panelEdgeSoft: 'rgba(140, 180, 255, 0.28)',
 };
 
-// The interface typeface.
-export const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+// The seven survey worlds. Positions are fixed by hand so the map reads as a
+// place: a ringed giant, a scorched world kissing the star, an ice world far
+// out in the dark. Each world carries its own look, value and survey text.
+export const WORLDS = [
+  {
+    id: 'ferren', name: 'Ferren', kind: 'desert', x: 1150, y: 1050, r: 96,
+    value: 130, seed: 11,
+    sea: '#b4552d', land: '#d97b4a', deep: '#7a2f16',
+    blurb: 'Ferric dunes, rust-red',
+    survey: 'Rust-red dunes, old riverbeds, no water left. +130',
+  },
+  {
+    id: 'tide', name: 'Tide', kind: 'ocean', x: 2350, y: 750, r: 110,
+    value: 190, seed: 23,
+    sea: '#1d6fb8', land: '#2fa08a', deep: '#0b3d6e',
+    blurb: 'One ocean, no shore',
+    survey: 'One ocean, no shore. Something sings below the ice shelf. +190',
+  },
+  {
+    id: 'glast', name: 'Glast', kind: 'ice', x: 4150, y: 950, r: 88,
+    value: 160, seed: 37,
+    sea: '#bfe6f2', land: '#e8f7ff', deep: '#5f9db8',
+    blurb: 'Cracked ice, blue light',
+    survey: 'Cracked ice over a black sea. Light gets in, nothing gets out. +160',
+  },
+  {
+    id: 'iolar', name: 'Iolar', kind: 'giant', x: 3300, y: 2050, r: 168,
+    value: 270, seed: 51,
+    sea: '#d99a3d', land: '#f2c14e', deep: '#8a5a1d',
+    blurb: 'Ringed giant, amber bands',
+    survey: 'Amber bands over a storm wider than Ferren. Rings sing in radio. +270',
+  },
+  {
+    id: 'boreal', name: 'Boreal', kind: 'forest', x: 1450, y: 2450, r: 104,
+    value: 210, seed: 67,
+    sea: '#2e7d4f', land: '#57b26e', deep: '#123f27',
+    blurb: 'Green canopy, no cities',
+    survey: 'Green canopy pole to pole, no cities, no roads. Only pollen. +210',
+  },
+  {
+    id: 'pyrrhos', name: 'Pyrrhos', kind: 'volcanic', x: 2450, y: 2950, r: 92,
+    value: 230, seed: 83,
+    sea: '#c23b1e', land: '#ff8a3d', deep: '#4a0f05',
+    blurb: 'Lava rivers, ember sky',
+    survey: 'Lava rivers under an ember sky. The ground is still being born. +230',
+  },
+  {
+    id: 'sylva', name: 'Sylva', kind: 'shrouded', x: 4650, y: 2550, r: 118,
+    value: 320, seed: 97,
+    sea: '#7a4fd0', land: '#b48ce8', deep: '#2c1454',
+    blurb: 'Violet haze, far and rich',
+    survey: 'Violet haze, spores that glow when scanned. The far prize. +320',
+  },
+];
 
-// Where the best score is kept between runs.
-export const BEST_KEY = 'lumen-drift.best';
+// What the station sells, in ore. Upgrades change the next move: a bigger
+// tank lets you reach Sylva, a faster scanner banks surveys under pressure.
+export const UPGRADES = [
+  { id: 'tank', name: 'Aux tank', cost: 6, desc: '+40 max fuel' },
+  { id: 'scanner', name: 'Wide scanner', cost: 8, desc: 'scan 40% faster, +90 range' },
+  { id: 'plating', name: 'Hull plating', cost: 8, desc: '+35 max hull' },
+];
+export const REFUEL_COST_ORE = 4; // ore per full tank at Wayfarer Station
+export const FUEL_CACHE_VALUE = 25; // fuel in a drifting cache
+
+export const RANKS = [
+  { min: 1400, title: 'CARTOGRAPHER PRIME', line: 'The Verge has no secrets left from you.' },
+  { min: 1000, title: 'MASTER SURVEYOR', line: 'A chart other pilots will fly by.' },
+  { min: 650, title: 'JOURNEYMAN PILOT', line: 'A solid survey. The Verge keeps some secrets.' },
+  { min: 300, title: 'ROOKIE DRIFTER', line: 'You saw the Verge. Next time, map it.' },
+  { min: 0, title: 'LOST IN THE DARK', line: 'The log ends mid-sentence.' },
+];
