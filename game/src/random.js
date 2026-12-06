@@ -1,27 +1,33 @@
-// A small seeded random source (mulberry32): the same seed builds the same
-// Verge, which is what makes the screenshot scenes repeatable.
+// Lumen Drift v4 — a small seeded random source.
+// One job: deterministic randomness, so a seed always builds the same Verge.
 
-export function createRandom(seed) {
-  let state = seed | 0;
-  return function random() {
-    state = (state + 0x6d2b79f5) | 0;
-    let mixed = Math.imul(state ^ (state >>> 15), 1 | state);
-    mixed = (mixed + Math.imul(mixed ^ (mixed >>> 7), 61 | mixed)) ^ mixed;
-    return ((mixed ^ (mixed >>> 14)) >>> 0) / 4294967296;
+export function mulberry32(seed) {
+  let a = seed >>> 0;
+  return function next() {
+    a |= 0;
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-/** A number between `low` and `high`, from `random`. */
-export function range(random, low, high) {
-  return low + random() * (high - low);
+// A stable 0..1 hash of two integers, for per-rock and per-crater variation
+// that does not need a stored RNG.
+export function hash2(x, y) {
+  let h = (x * 374761393 + y * 668265263) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
 }
 
-/** One element of `items`, from `random`. */
-export function pick(random, items) {
-  return items[Math.floor(random() * items.length)];
+export function range(rng, low, high) {
+  return low + rng() * (high - low);
 }
 
-/** True with probability `p`, from `random`. */
-export function chance(random, p) {
-  return random() < p;
+export function pick(rng, list) {
+  return list[Math.floor(rng() * list.length)];
+}
+
+export function chance(rng, p) {
+  return rng() < p;
 }
