@@ -1,94 +1,57 @@
-// Sound, synthesised with WebAudio — no audio files to load. Everything is
-// guarded: if the browser has no audio, or the player never gestures, the
-// game stays silent instead of failing.
+// Lumen Drift v4 — synthesised sound.
+// One job: every beep and sweep from WebAudio, no audio files, no network.
 
 export function createAudio() {
-  let context = null;
-  let master = null;
-  let thrustOsc = null;
-  let thrustGain = null;
+  let ctx = null;
+  let muted = false;
 
   function ensure() {
-    if (context !== null) return true;
+    if (ctx) return ctx;
     try {
-      const AudioContext = window.AudioContext || window.webkitAudioContext;
-      if (!AudioContext) return false;
-      context = new AudioContext();
-      master = context.createGain();
-      master.gain.value = 0.16;
-      master.connect(context.destination);
-      return true;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
     } catch {
-      return false;
+      ctx = null;
     }
+    return ctx;
   }
 
-  function tone(frequency, duration, type, volume, slideTo) {
-    if (!ensure()) return;
+  function tone(freq, dur, type, gain, slideTo) {
+    if (muted) return;
+    const c = ensure();
+    if (!c || c.state === 'suspended') return;
     try {
-      if (context.state === 'suspended') void context.resume();
-      const osc = context.createOscillator();
-      const gain = context.createGain();
-      osc.type = type;
-      osc.frequency.setValueAtTime(frequency, context.currentTime);
-      if (slideTo) osc.frequency.exponentialRampToValueAtTime(slideTo, context.currentTime + duration);
-      gain.gain.setValueAtTime(volume, context.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, context.currentTime + duration);
-      osc.connect(gain);
-      gain.connect(master);
-      osc.start();
-      osc.stop(context.currentTime + duration + 0.02);
+      const o = c.createOscillator();
+      const g = c.createGain();
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(freq, c.currentTime);
+      if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, c.currentTime + dur);
+      g.gain.setValueAtTime(gain || 0.05, c.currentTime);
+      g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + dur);
+      o.connect(g).connect(c.destination);
+      o.start();
+      o.stop(c.currentTime + dur + 0.02);
     } catch {
       // Sound is garnish: never let it break the game.
     }
   }
 
   return {
-    /** Call once on the first gesture, so the thrust hum may start. */
-    unlock() {
-      ensure();
+    unlock() { ensure(); if (ctx && ctx.state === 'suspended') ctx.resume().catch(() => {}); },
+    toggleMute() { muted = !muted; return muted; },
+    get muted() { return muted; },
+    pickup() { tone(660, 0.12, 'sine', 0.06, 990); },
+    scanTick() { tone(880, 0.05, 'square', 0.02); },
+    discover() {
+      tone(523, 0.16, 'sine', 0.07);
+      setTimeout(() => tone(659, 0.16, 'sine', 0.07), 120);
+      setTimeout(() => tone(784, 0.3, 'sine', 0.08), 240);
     },
-    /** The engine hum follows the throttle: 0 is off, 1 is full burn. */
-    thrust(level) {
-      if (!ensure()) return;
-      try {
-        if (context.state === 'suspended') void context.resume();
-        if (thrustOsc === null) {
-          thrustOsc = context.createOscillator();
-          thrustGain = context.createGain();
-          thrustOsc.type = 'sawtooth';
-          thrustOsc.frequency.value = 52;
-          thrustGain.gain.value = 0;
-          const filter = context.createBiquadFilter();
-          filter.type = 'lowpass';
-          filter.frequency.value = 320;
-          thrustOsc.connect(filter);
-          filter.connect(thrustGain);
-          thrustGain.connect(master);
-          thrustOsc.start();
-        }
-        thrustGain.gain.setTargetAtTime(level * 0.5, context.currentTime, 0.08);
-        thrustOsc.frequency.setTargetAtTime(52 + level * 46, context.currentTime, 0.08);
-      } catch {
-        // Silent on failure.
-      }
-    },
-    /** A bright blip for ore. */
-    blip() {
-      tone(880, 0.12, 'sine', 0.5, 1320);
-    },
-    /** A two-note chime when a scan completes. */
-    chime() {
-      tone(523, 0.22, 'triangle', 0.5);
-      setTimeout(() => tone(784, 0.3, 'triangle', 0.5), 110);
-    },
-    /** A low salvage clunk. */
-    salvage() {
-      tone(220, 0.25, 'square', 0.3, 110);
-    },
-    /** A dull thud for hull damage. */
-    thud() {
-      tone(90, 0.3, 'sawtooth', 0.6, 45);
-    },
+    salvage() { tone(392, 0.14, 'triangle', 0.06, 523); },
+    thud() { tone(90, 0.25, 'sawtooth', 0.09, 55); },
+    alarm() { tone(220, 0.3, 'square', 0.05, 330); },
+    dock() { tone(440, 0.2, 'sine', 0.06, 660); },
+    buy() { tone(587, 0.12, 'triangle', 0.06, 880); },
   };
 }
