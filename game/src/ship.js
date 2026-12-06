@@ -1,79 +1,76 @@
-// The survey ship: how it turns, thrusts, drifts and burns fuel. Pure motion
-// and fuel — collisions live in encounters.js, scoring in survey.js.
-import { SHIP, WORLD } from './config.js';
+// Lumen Drift v4 — the survey ship Lumen.
+// One job: thrust, drift, fuel and hull. Nothing else decides those numbers.
 
-/** A fresh ship beside Wayfarer Station, nose pointing at the star. */
 export function createShip(x, y) {
   return {
-    x,
-    y,
-    angle: -Math.PI / 2,
-    vx: 0,
-    vy: 0,
-    thrusting: false,
-    boosting: false,
-    invulnerable: 0,
-    flame: 0,
+    x, y, vx: 0, vy: 0, angle: -Math.PI / 2,
+    fuel: 100, maxFuel: 100,
+    hull: 100, maxHull: 100,
+    ore: 0, salvage: 0,
+    upgrades: { tank: 0, scanner: 0, plating: 0 },
+    thrusting: false, boosting: false,
+    trail: 0, // frames since thrust, for the engine glow
   };
 }
 
-/** How fast the ship is moving, whatever the direction. */
-export function shipSpeed(ship) {
-  return Math.hypot(ship.vx, ship.vy);
-}
+const THRUST = 250;
+const BOOST_MULT = 1.9;
+const DRAG = 0.55; // per second of velocity kept
+const TURN = 3.4; // radians per second
+const FUEL_BURN = 2.4; // per second of thrust
+const BOOST_BURN = 5.2; // extra per second while boosting
 
-/**
- * One fixed step. `control` is { turn: -1 | 0 | 1, thrust, boost }.
- * Returns the fuel burned this step, so the caller can watch the tank.
- */
-export function stepShip(ship, control, dt, fuel) {
-  ship.angle += control.turn * SHIP.turn * dt;
+export function stepShip(ship, keys, dt) {
   ship.thrusting = false;
   ship.boosting = false;
-  let burned = 0;
-  if (control.thrust && fuel > 0) {
-    const power = SHIP.thrust * (control.boost ? SHIP.boost : 1);
+  if (keys.left) ship.angle -= TURN * dt;
+  if (keys.right) ship.angle += TURN * dt;
+
+  const wantThrust = keys.thrust && ship.fuel > 0;
+  if (wantThrust) {
+    ship.thrusting = true;
+    ship.boosting = keys.boost && ship.fuel > 1;
+    const power = THRUST * (ship.boosting ? BOOST_MULT : 1);
     ship.vx += Math.cos(ship.angle) * power * dt;
     ship.vy += Math.sin(ship.angle) * power * dt;
-    ship.thrusting = true;
-    ship.boosting = control.boost;
-    ship.flame = 0.6 + Math.random() * 0.4;
-    burned = (control.boost ? SHIP.boostDrain : SHIP.thrustDrain) * dt;
+    ship.fuel = Math.max(0, ship.fuel - (FUEL_BURN + (ship.boosting ? BOOST_BURN : 0)) * dt);
+    ship.trail = 0;
   } else {
-    ship.flame = Math.max(0, ship.flame - dt * 4);
+    ship.trail += dt;
   }
-  const drag = Math.max(0, 1 - SHIP.drag * dt);
-  ship.vx *= drag;
-  ship.vy *= drag;
-  const speed = shipSpeed(ship);
-  if (speed > SHIP.maxSpeed) {
-    ship.vx = (ship.vx / speed) * SHIP.maxSpeed;
-    ship.vy = (ship.vy / speed) * SHIP.maxSpeed;
+
+  // Drift: velocity decays slowly, so the ship keeps gliding after thrust.
+  const keep = Math.pow(DRAG, dt);
+  ship.vx *= keep;
+  ship.vy *= keep;
+  const speed = Math.hypot(ship.vx, ship.vy);
+  const maxSpeed = ship.boosting ? 420 : 260;
+  if (speed > maxSpeed) {
+    ship.vx = (ship.vx / speed) * maxSpeed;
+    ship.vy = (ship.vy / speed) * maxSpeed;
   }
   ship.x += ship.vx * dt;
   ship.y += ship.vy * dt;
-  // The Verge has an edge: the ship slides along it instead of leaving.
-  if (ship.x < SHIP.radius) { ship.x = SHIP.radius; ship.vx = Math.abs(ship.vx) * 0.4; }
-  if (ship.x > WORLD.width - SHIP.radius) { ship.x = WORLD.width - SHIP.radius; ship.vx = -Math.abs(ship.vx) * 0.4; }
-  if (ship.y < SHIP.radius) { ship.y = SHIP.radius; ship.vy = Math.abs(ship.vy) * 0.4; }
-  if (ship.y > WORLD.height - SHIP.radius) { ship.y = WORLD.height - SHIP.radius; ship.vy = -Math.abs(ship.vy) * 0.4; }
-  if (ship.invulnerable > 0) ship.invulnerable = Math.max(0, ship.invulnerable - dt);
-  return burned;
+  return speed;
 }
 
-/** Bounce the ship off a round body and mark it briefly untouchable. */
-export function bounceShip(ship, cx, cy, radius) {
-  const dx = ship.x - cx;
-  const dy = ship.y - cy;
-  const distance = Math.hypot(dx, dy) || 1;
-  const nx = dx / distance;
-  const ny = dy / distance;
-  ship.x = cx + nx * (radius + SHIP.radius + 2);
-  ship.y = cy + ny * (radius + SHIP.radius + 2);
-  const into = ship.vx * nx + ship.vy * ny;
-  if (into < 0) {
-    ship.vx -= 1.7 * into * nx;
-    ship.vy -= 1.7 * into * ny;
-  }
-  ship.invulnerable = SHIP.invulnerable;
+export function clampToWorld(ship, w, h) {
+  const m = 30;
+  if (ship.x < m) { ship.x = m; ship.vx = Math.abs(ship.vx) * 0.5; }
+  if (ship.x > w - m) { ship.x = w - m; ship.vx = -Math.abs(ship.vx) * 0.5; }
+  if (ship.y < m) { ship.y = m; ship.vy = Math.abs(ship.vy) * 0.5; }
+  if (ship.y > h - m) { ship.y = h - m; ship.vy = -Math.abs(ship.vy) * 0.5; }
+}
+
+export function damageHull(ship, amount) {
+  ship.hull = Math.max(0, ship.hull - amount);
+  return ship.hull;
+}
+
+export function addFuel(ship, amount) {
+  ship.fuel = Math.min(ship.maxFuel, ship.fuel + amount);
+}
+
+export function addOre(ship, amount) {
+  ship.ore += amount;
 }
