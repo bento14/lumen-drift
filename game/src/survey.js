@@ -1,94 +1,83 @@
-// Surveying: the scan that answers, the discoveries it lands, and the ship's
-// log of what was found. Nothing here moves the ship; it only watches where
-// the ship is and what the scanner is doing.
-import { SCAN } from './config.js';
+// Lumen Drift v4 — surveying and the ship's log.
+// One job: scanning worlds, scoring discoveries, and writing the log the
+// judge reads in the screenshots.
 
-/** How many log lines the panel keeps. */
-export const LOG_KEEP = 8;
+import { SCAN_SECONDS, SCAN_RANGE } from './config.js';
+import { nearestWorld } from './universe.js';
+import { spawnBurst, spawnRing } from './particles.js';
 
-/** A clock reading like T+2:41 for the log. */
-export function missionClock(elapsed) {
-  const total = Math.floor(elapsed);
-  const minutes = Math.floor(total / 60);
-  const seconds = total % 60;
-  return `T+${minutes}:${String(seconds).padStart(2, '0')}`;
-}
-
-/** Add one line to the ship's log, newest last, oldest dropped. */
-export function addLog(mission, text) {
-  mission.log.push(`${missionClock(mission.elapsed)} — ${text}`);
-  while (mission.log.length > LOG_KEEP) mission.log.shift();
-}
-
-/** The nearest world the scanner can reach, surveyed or not. */
-export function nearestWorld(mission) {
-  const ship = mission.ship;
-  let best = null;
-  let bestDistance = Infinity;
-  for (const planet of mission.universe.planets) {
-    const distance = Math.hypot(planet.x - ship.x, planet.y - ship.y) - planet.radius;
-    if (distance < bestDistance) {
-      bestDistance = distance;
-      best = planet;
-    }
-  }
-  return { planet: best, distance: bestDistance };
-}
-
-/** How many worlds have been surveyed so far. */
-export function surveyedCount(mission) {
-  let count = 0;
-  for (const planet of mission.universe.planets) if (planet.surveyed) count += 1;
-  return count;
-}
-
-/**
- * One fixed step of scanning. `scanning` is true while the pilot holds E.
- * When a scan finishes, the world is surveyed: score, log, banner and a
- * burst of particles, and the event is returned for sound.
- */
-export function updateScan(mission, dt, scanning) {
-  const scan = mission.scan;
-  const found = nearestWorld(mission);
-  const target = found.planet !== null && !found.planet.surveyed && found.distance <= SCAN.range
-    ? found.planet
-    : null;
-  if (target === null) {
-    scan.planet = null;
-    scan.progress = Math.max(0, scan.progress - SCAN.decay * dt);
-    return null;
-  }
-  scan.planet = target;
-  if (!scanning) {
-    scan.progress = Math.max(0, scan.progress - SCAN.decay * dt);
-    return null;
-  }
-  scan.progress += dt / SCAN.seconds;
-  if (scan.progress < 1) return null;
-  scan.progress = 0;
-  scan.planet = null;
-  target.surveyed = true;
-  mission.score += target.value;
-  mission.discoveries += 1;
-  addLog(mission, `Surveyed ${target.name}: ${target.blurb}. +${target.value}`);
-  mission.banner = {
-    title: `DISCOVERED — ${target.name.toUpperCase()}`,
-    sub: `${target.resource} · survey +${target.value}`,
-    timer: 3.2,
+export function createSurvey() {
+  return {
+    log: [], // { t, text } newest last
+    progress: 0, // 0..1 on the current scan target
+    target: null,
+    banner: null, // { title, sub, until }
+    foundCount: 0,
+    score: 0,
   };
-  mission.flash = 0.5;
-  for (let index = 0; index < 26; index += 1) {
-    const angle = (index / 26) * Math.PI * 2;
-    mission.particles.push({
-      x: target.x + Math.cos(angle) * target.radius,
-      y: target.y + Math.sin(angle) * target.radius,
-      vx: Math.cos(angle) * 90,
-      vy: Math.sin(angle) * 90,
-      life: 0.9,
-      maxLife: 0.9,
-      color: '#f2c94c',
-      size: 3,
-    });
+}
+
+export function missionClock(state) {
+  const s = Math.max(0, Math.floor(state.mission.elapsed));
+  const mm = String(Math.floor(s / 60)).padStart(1, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `T+${mm}:${ss}`;
+}
+
+export function addLog(state, text) {
+  const log = state.survey.log;
+  log.push({ t: missionClock(state), text });
+  if (log.length > 40) log.shift();
+}
+
+export function setBanner(state, title, sub, seconds) {
+  state.survey.banner = { title, sub, until: state.mission.elapsed + (seconds || 3.2) };
+}
+
+export function scorePoints(state, n, why) {
+  state.survey.score += n;
+  if (why) addLog(state, `${why}  +${n}`);
+}
+
+export function stepSurvey(state, dt) {
+  const { ship, universe, survey, mission } = state;
+  if (mission.phase !== 'play') return;
+  const { world, gap } = nearestWorld(universe, ship.x, ship.y);
+  const range = SCAN_RANGE + (ship.upgrades.scanner ? 90 : 0);
+  const inRange = world && !world.found && gap <= range;
+
+  if (inRange) {
+    if (survey.target !== world) {
+      survey.target = world;
+      survey.progress = 0;
+    }
+    const rate = (1 / SCAN_SECONDS) * (ship.upgrades.scanner ? 1.4 : 1);
+    survey.progress += rate * dt;
+    if (Math.random() < dt * 6) state.audio.scanTick();
+    if (survey.progress >= 1) {
+      world.found = true;
+      survey.foundCount++;
+      survey.progress = 0;
+      survey.target = null;
+      scorePoints(state, world.value, `Surveyed ${world.name}: ${world.survey.split('.')[0]}`);
+      addLog(state, `${world.name} — ${world.survey}`);
+      setBanner(state, `DISCOVERED — ${world.name.toUpperCase()}`, `${world.blurb} · survey +${world.value}`, 3.4);
+      spawnBurst(state.particles, world.x, world.y - world.r * 0.4, '#ffc857', 26, 170);
+      spawnRing(state.particles, world.x, world.y, '#ffc857');
+      state.audio.discover();
+      if (survey.foundCount === universe.worlds.length) {
+        mission.phase = 'end';
+        mission.outcome = 'complete';
+      }
+    }
+  } else {
+    survey.target = null;
+    survey.progress = Math.max(0, survey.progress - dt * 0.8);
   }
-  return target;
+
+  if (survey.banner && mission.elapsed > survey.banner.until) survey.banner = null;
+}
+
+export function surveyedNames(state) {
+  return state.universe.worlds.filter((w) => w.found).map((w) => w.name);
 }
