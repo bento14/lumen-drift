@@ -1,161 +1,166 @@
-// Boot and the one loop: input is read every frame, the mission advances in
-// fixed 1/60 s steps (several in a slow frame, none in a fast one), and the
-// renderer paints what is there. The game moves between four screens: title,
-// play, paused and mission debrief.
-//
-// ?seed=N fixes the Verge. ?shot=start|cover|survey|end (with &seed=N) stages
-// that scene instead of running the loop, paints it twice and sets
-// window.__shotReady for a screenshot.
-import { BEST_KEY, STEP } from './config.js';
-import { createMission, finalScore, resetMission, stepMission } from './mission.js';
-import { ACTION_CONFIRM, ACTION_PAUSE, createInput } from './input.js';
+// Lumen Drift v4 — boot and the game loop.
+// One job: build the state, run frames, and hand the screen to render.js.
+
+import { VIEW_W, VIEW_H, WORLD_W, WORLD_H } from './config.js';
+import { buildUniverse } from './universe.js';
+import { createShip, stepShip, clampToWorld } from './ship.js';
+import { createInput } from './input.js';
 import { createAudio } from './audio.js';
-import { createRenderer, SCREEN_OVER, SCREEN_PAUSED, SCREEN_PLAY, SCREEN_TITLE } from './render.js';
-import { stageShot } from './shots.js';
-
-/** The longest frame the loop catches up on; a longer stall is dropped. */
-const MAX_FRAME = 0.25;
-
-const params = new URLSearchParams(window.location.search);
-const shot = params.get('shot');
-const seedParam = Number.parseInt(params.get('seed') ?? '', 10);
-const seed = Number.isInteger(seedParam) ? seedParam : Math.floor(Math.random() * 4294967296);
+import { createParticles, spawnThrust, stepParticles } from './particles.js';
+import { createSurvey, stepSurvey } from './survey.js';
+import { createEncounters, stepEncounters } from './encounters.js';
+import { createMission, startRun, stepMission } from './mission.js';
+import { drawGame } from './render.js';
+import { applyShot } from './shots.js';
 
 const canvas = document.getElementById('game');
-const status = document.getElementById('status');
-const mission = createMission(seed);
-const renderer = createRenderer(canvas);
-const audio = createAudio();
+const ctx = canvas.getContext('2d');
+const statusEl = document.getElementById('status');
 
-function readBest() {
-  try {
-    return Number.parseInt(window.localStorage.getItem(BEST_KEY) ?? '0', 10) || 0;
-  } catch {
-    return 0;
-  }
+const params = new URLSearchParams(location.search);
+const seed = Number(params.get('seed') || 7);
+const shotName = params.get('shot');
+
+function buildState() {
+  const universe = buildUniverse(seed);
+  const ship = createShip(universe.station.x + 90, universe.station.y + 40);
+  return {
+    seed,
+    universe,
+    ship,
+    survey: createSurvey(),
+    mission: createMission(),
+    enc: createEncounters(),
+    particles: createParticles(),
+    audio: createAudio(),
+    input: createInput(canvas),
+    cam: { x: ship.x, y: ship.y, zoom: 1 },
+    waypoint: null,
+    whisper: false,
+    inputFrame: null,
+    uiTime: 0, // always advances; drives blinking and the title pan
+  };
 }
 
-function saveBest(value) {
-  try {
-    window.localStorage.setItem(BEST_KEY, String(value));
-  } catch {
-    // Storage can be off (private windows): the best score lasts one visit.
+let state = buildState();
+
+function viewFor() {
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.floor(window.innerWidth * dpr);
+  const h = Math.floor(window.innerHeight * dpr);
+  if (canvas.width !== w || canvas.height !== h) {
+    canvas.width = w;
+    canvas.height = h;
   }
+  const scale = Math.min(w / VIEW_W, h / VIEW_H);
+  return {
+    w, h, scale,
+    ox: (w - VIEW_W * scale) / 2,
+    oy: (h - VIEW_H * scale) / 2,
+    dpr,
+  };
 }
 
-function runShot(name) {
-  const scene = stageShot(name, mission);
-  if (scene.screen !== SCREEN_TITLE) renderer.snapCamera(mission);
-  let painted = 0;
-  function paint() {
-    renderer.draw(mission, scene.screen, scene.best, STEP);
-    painted += 1;
-    if (painted < 2) requestAnimationFrame(paint);
-    else window.__shotReady = true;
-  }
-  requestAnimationFrame(paint);
+function screenToWorld(view, mx, my) {
+  const z = view.scale * state.cam.zoom;
+  return {
+    x: state.cam.x + ((mx * view.dpr - view.ox) / view.scale - VIEW_W / 2) / state.cam.zoom,
+    y: state.cam.y + ((my * view.dpr - view.oy) / view.scale - VIEW_H / 2) / state.cam.zoom,
+  };
 }
 
-function runGame() {
-  const input = createInput(canvas);
-  let screen = SCREEN_TITLE;
-  let best = readBest();
-  let accumulator = 0;
-  let last = performance.now();
+function setStatus(text) {
+  if (statusEl) statusEl.textContent = text;
+}
 
-  // Screen readers (and anyone watching the page's text) hear screen changes.
-  function announce(message) {
-    status.textContent = message;
+function step(dt) {
+  state.uiTime += dt;
+  const f = state.input.frame();
+  state.inputFrame = f;
+  const m = state.mission;
+
+  if (f.confirm && m.phase === 'title') {
+    state.audio.unlock();
+    startRun(state);
+    setStatus('Survey run started. Chart all seven worlds.');
+  } else if (f.confirm && m.phase === 'end') {
+    state = buildState();
+    window.__game = state;
+    startRun(state);
   }
+  if (f.pause && m.phase === 'play') m.phase = 'pause';
+  else if (f.pause && m.phase === 'pause') m.phase = 'play';
 
-  function startGame() {
-    resetMission(mission);
-    accumulator = 0;
-    screen = SCREEN_PLAY;
-    audio.unlock();
-    announce('Flying. Survey the seven worlds before the window closes.');
-  }
-
-  function endGame() {
-    screen = SCREEN_OVER;
-    const score = finalScore(mission);
-    if (score > best) {
-      best = score;
-      saveBest(best);
-    }
-    audio.thrust(0);
-    announce(`Mission over. Score ${score}. Best ${best}.`);
-  }
-
-  function handleActions() {
-    const actions = input.takeActions();
-    if (actions & ACTION_CONFIRM && (screen === SCREEN_TITLE || screen === SCREEN_OVER)) startGame();
-    else if (actions & ACTION_PAUSE && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      audio.thrust(0);
-      announce('Paused.');
-    } else if (actions & (ACTION_PAUSE | ACTION_CONFIRM) && screen === SCREEN_PAUSED) {
-      screen = SCREEN_PLAY;
-      announce('Flying.');
-    }
-    const click = input.takeClick();
-    if (click !== null) {
-      audio.unlock();
-      if (screen === SCREEN_TITLE || screen === SCREEN_OVER) {
-        startGame();
-      } else if (screen === SCREEN_PLAY) {
-        const world = renderer.screenToWorld(click.x, click.y);
-        // A click on a world plots a course to the world itself.
-        let snapped = null;
-        for (const planet of mission.universe.planets) {
-          if (Math.hypot(planet.x - world.x, planet.y - world.y) < planet.radius + 24) {
-            snapped = { x: planet.x, y: planet.y };
-            break;
-          }
-        }
-        mission.waypoint = snapped ?? world;
+  if (m.phase === 'play') {
+    // Click plots a course: a dashed line to the point, or to a world.
+    if (f.click) {
+      const view = viewFor();
+      const wp = screenToWorld(view, f.click.x, f.click.y);
+      let label = 'COURSE';
+      for (const w of state.universe.worlds) {
+        if (Math.hypot(w.x - wp.x, w.y - wp.y) < w.r + 60) label = w.name.toUpperCase();
       }
+      state.waypoint = { ...wp, label };
     }
+    if (state.waypoint) {
+      const d = Math.hypot(state.waypoint.x - state.ship.x, state.waypoint.y - state.ship.y);
+      if (d < 36) state.waypoint = null;
+    }
+
+    stepShip(state.ship, f, dt);
+    clampToWorld(state.ship, WORLD_W, WORLD_H);
+    if (state.ship.thrusting) {
+      spawnThrust(
+        state.particles,
+        state.ship.x - Math.cos(state.ship.angle) * 14,
+        state.ship.y - Math.sin(state.ship.angle) * 14,
+        state.ship.angle,
+      );
+    }
+    stepSurvey(state, dt);
+    stepEncounters(state, dt);
+    stepMission(state, dt);
   }
 
-  function frame(now) {
-    requestAnimationFrame(frame);
-    accumulator += Math.min((now - last) / 1000, MAX_FRAME);
-    last = now;
-    handleActions();
-    if (screen === SCREEN_TITLE) {
-      mission.elapsed += accumulator;
-      accumulator = 0;
-    } else if (screen === SCREEN_PLAY) {
-      while (accumulator >= STEP) {
-        const control = input.control();
-        stepMission(mission, control, STEP, audio);
-        audio.thrust(mission.ship.thrusting ? (mission.ship.boosting ? 1 : 0.6) : 0);
-        accumulator -= STEP;
-        if (mission.over) {
-          endGame();
-          accumulator = 0;
-          break;
-        }
-      }
-    } else {
-      accumulator = 0;
-    }
-    renderer.draw(mission, screen, best, Math.min((now - last) / 1000 || STEP, MAX_FRAME));
+  stepParticles(state.particles, dt);
+
+  // Camera: follow the ship in play, slow pan on the title screen.
+  const cam = state.cam;
+  if (m.phase === 'title') {
+    cam.zoom = 0.62;
+    cam.x = 3500 + 180 * Math.sin(state.uiTime * 0.05);
+    cam.y = 1450 + 120 * Math.cos(state.uiTime * 0.04);
+  } else {
+    cam.zoom = 1;
+    const k = 1 - Math.pow(0.001, dt);
+    cam.x += (state.ship.x - cam.x) * k;
+    cam.y += (state.ship.y - cam.y) * k;
   }
-
-  // Leaving the tab pauses a running game rather than letting the clock run.
-  document.addEventListener('visibilitychange', () => {
-    if (document.hidden && screen === SCREEN_PLAY) {
-      screen = SCREEN_PAUSED;
-      audio.thrust(0);
-      announce('Paused.');
-    }
-  });
-
-  announce('Lumen Drift. Press Enter or click to launch.');
-  requestAnimationFrame(frame);
+  cam.x = Math.max(640, Math.min(WORLD_W - 640, cam.x));
+  cam.y = Math.max(360, Math.min(WORLD_H - 360, cam.y));
+  if (m.phase === 'title') {
+    cam.x = Math.max(900, Math.min(WORLD_W - 900, cam.x));
+    cam.y = Math.max(600, Math.min(WORLD_H - 600, cam.y));
+  }
 }
 
-if (shot) runShot(shot);
-else runGame();
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  step(dt);
+  drawGame(ctx, state, viewFor());
+  requestAnimationFrame(loop);
+}
+
+window.__game = state;
+
+if (shotName) {
+  // Deterministic screenshot: stage the scene, paint once, signal readiness.
+  applyShot(state, shotName);
+  drawGame(ctx, state, viewFor());
+  window.__shotReady = true;
+} else {
+  setStatus('Lumen Drift: survey seven worlds in the Halcyon Verge.');
+  requestAnimationFrame(loop);
+}
