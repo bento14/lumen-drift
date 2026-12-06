@@ -1,81 +1,56 @@
-// Keyboard and mouse. Held keys steer and thrust; one-shot presses (launch,
-// pause) are queued as flags and taken once by the loop, so a press between
-// two frames is never lost and never counted twice. A mouse click plots a
-// waypoint on the map, which the renderer draws as a course line.
+// Lumen Drift v4 — keyboard and mouse.
+// One job: turn raw events into one clean input frame the ship can read.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
+export function createInput(canvas) {
+  const keys = new Set();
+  const mouse = { x: 0, y: 0, clicked: false, clickX: 0, clickY: 0 };
+  const pressed = new Set(); // edge-triggered keys, consumed once per frame
 
-const TURN_LEFT = new Set(['ArrowLeft', 'KeyA']);
-const TURN_RIGHT = new Set(['ArrowRight', 'KeyD']);
-const THRUST = new Set(['ArrowUp', 'KeyW']);
-const BOOST = new Set(['ShiftLeft', 'ShiftRight']);
-const SCAN = new Set(['KeyE']);
-const CONFIRM = new Set(['Space', 'Enter']);
-const PAUSE = new Set(['KeyP', 'Escape']);
-
-export function createInput(target) {
-  let left = false;
-  let right = false;
-  let thrust = false;
-  let boost = false;
-  let scan = false;
-  let actions = 0;
-  let click = null;
-
-  window.addEventListener('keydown', (event) => {
-    if (TURN_LEFT.has(event.code)) left = true;
-    else if (TURN_RIGHT.has(event.code)) right = true;
-    else if (THRUST.has(event.code)) thrust = true;
-    else if (BOOST.has(event.code)) boost = true;
-    else if (SCAN.has(event.code)) scan = true;
-    else if (CONFIRM.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    if (TURN_LEFT.has(event.code)) left = false;
-    else if (TURN_RIGHT.has(event.code)) right = false;
-    else if (THRUST.has(event.code)) thrust = false;
-    else if (BOOST.has(event.code)) boost = false;
-    else if (SCAN.has(event.code)) scan = false;
-  });
-  // A key released while the tab is hidden never sends keyup: let go on blur.
-  window.addEventListener('blur', () => {
-    left = false;
-    right = false;
-    thrust = false;
-    boost = false;
-    scan = false;
-  });
-  target.addEventListener('pointerdown', (event) => {
-    click = { x: event.clientX, y: event.clientY };
-  });
-
-  return {
-    /** The steering the pilot is holding right now. */
-    control() {
-      return {
-        turn: (right ? 1 : 0) - (left ? 1 : 0),
-        thrust,
-        boost,
-        scan,
-      };
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-    /** The latest click in screen pixels, once, or null. */
-    takeClick() {
-      const taken = click;
-      click = null;
-      return taken;
-    },
+  const down = (e) => {
+    if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', ' '].includes(e.key)) e.preventDefault();
+    keys.add(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+    pressed.add(e.key.length === 1 ? e.key.toLowerCase() : e.key);
   };
+  const up = (e) => keys.delete(e.key.length === 1 ? e.key.toLowerCase() : e.key);
+  const move = (e) => {
+    const r = canvas.getBoundingClientRect();
+    mouse.x = e.clientX - r.left;
+    mouse.y = e.clientY - r.top;
+  };
+  const click = (e) => {
+    move(e);
+    mouse.clicked = true;
+    mouse.clickX = mouse.x;
+    mouse.clickY = mouse.y;
+  };
+
+  window.addEventListener('keydown', down);
+  window.addEventListener('keyup', up);
+  canvas.addEventListener('mousemove', move);
+  canvas.addEventListener('click', click);
+
+  function frame() {
+    const f = {
+      thrust: keys.has('w') || keys.has('ArrowUp'),
+      left: keys.has('a') || keys.has('ArrowLeft'),
+      right: keys.has('d') || keys.has('ArrowRight'),
+      boost: keys.has('Shift'),
+      scan: keys.has('e'),
+      pause: pressed.has('p'),
+      confirm: pressed.has('Enter'),
+      refuel: pressed.has('r'),
+      buy1: pressed.has('1'),
+      buy2: pressed.has('2'),
+      buy3: pressed.has('3'),
+      // Snapshot the click now: mouse is one shared object, so reading its
+      // flag after this frame would see the cleared value.
+      click: mouse.clicked ? { x: mouse.clickX, y: mouse.clickY } : null,
+      mouse,
+    };
+    pressed.clear();
+    mouse.clicked = false;
+    return f;
+  }
+
+  return { frame, keys };
 }
